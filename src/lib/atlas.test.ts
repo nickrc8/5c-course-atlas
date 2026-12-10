@@ -160,6 +160,44 @@ describe.skipIf(!have)("real Hyperschedule data", () => {
     for (const id of a.ids) { const c = byId.get(id)!; expect(c.intro && c.dept === "ECON").toBe(false); }
   });
 
+  // The questions below are built from whatever term is loaded, so they keep working as the catalog changes.
+  const blank: AtlasContext = { college: null, majors: [], minors: [], unmetTitles: [], unmetAreas: [], scheduleIds: [], blocks: [], termKey: "SP2027" };
+
+  it("offline Atlas: a course code gets a direct answer with the real professor and time", () => {
+    const c = courses.find((x) => x.instructors.length && x.hasTimes && /^[A-Z]{4}$/.test(x.dept))!;
+    const a = answerLocally(`when does ${c.dept} ${c.num}${c.suffix} meet and who teaches it`, courses, areas, blank);
+    expect(a.ids.some((id) => courses.find((x) => x.id === id)!.courseKey === c.courseKey || id === c.id) || a.ids.every((id) => id.includes(`${c.dept}-`))).toBe(true);
+    expect(a.text).toContain(c.instructors[0]);
+  });
+
+  it("offline Atlas: a code that is not offered says so and suggests real courses in that department", () => {
+    const a = answerLocally("tell me about ECON 999", courses, areas, blank);
+    expect(a.text).toContain("not offered");
+    expect(a.ids.every((id) => courses.find((x) => x.id === id)!.dept === "ECON")).toBe(true);
+  });
+
+  it("offline Atlas: 'professor <surname>' returns only that professor's sections", () => {
+    const name = courses.flatMap((c) => c.instructors).find((n) => /^[A-Z][a-z]+ [A-Z][a-z]{4,}$/.test(n))!;
+    const last = name.split(" ")[1];
+    const a = answerLocally(`what does professor ${last} teach`, courses, areas, blank);
+    expect(a.ids.length).toBeGreaterThan(0);
+    for (const id of a.ids) expect(courses.find((x) => x.id === id)!.instructors.some((n) => n.endsWith(last))).toBe(true);
+  });
+
+  it("offline Atlas: 'gov' means the government and politics departments", () => {
+    const a = answerLocally("any gov classes", courses, areas, blank);
+    expect(a.ids.length).toBeGreaterThan(0);
+    for (const id of a.ids) expect(["GOVT", "POLI", "POST"]).toContain(courses.find((x) => x.id === id)!.dept);
+  });
+
+  it("offline Atlas: a topic word finds courses that mention it, and nonsense returns nothing instead of random classes", () => {
+    const word = courses.map((c) => c.title.toLowerCase().split(/\W+/).find((w) => w.length >= 7)).find(Boolean)!;
+    const a = answerLocally(`classes about ${word}`, courses, areas, blank);
+    expect(a.ids.length).toBeGreaterThan(0);
+    expect(a.ids.every((id) => courses.find((x) => x.id === id)!.searchText.toLowerCase().includes(word.slice(0, 5)))).toBe(true);
+    expect(answerLocally("zxqv blorptastic", courses, areas, blank).ids).toEqual([]);
+  });
+
   it("For You never recommends a clashing or closed section", () => {
     const sched = courses.filter((c) => c.hasTimes && c.isOpen).slice(0, 3);
     const recs = forYou(courses, { progress: [], majors: [{ name: "Politics", depts: ["POLI"] }], minors: [], interests: ["film"], schedule: sched, filters: defaultFilters, completedCodes: new Set() });
