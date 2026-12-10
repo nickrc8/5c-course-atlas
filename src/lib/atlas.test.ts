@@ -86,7 +86,9 @@ describe.skipIf(!have)("real Hyperschedule data", () => {
     const sample = courses.find((c) => c.instructors.length && c.description)!;
     expect(applyFilters(courses, F({ q: sample.code.split(" ").slice(0, 2).join(" ").toLowerCase() }), ctx).some((c) => c.id === sample.id)).toBe(true);
     expect(applyFilters(courses, F({ q: sample.instructors[0] }), ctx).some((c) => c.id === sample.id)).toBe(true);
-    expect(applyFilters(courses, F({ q: "qualitative comparative" }), ctx).length).toBeGreaterThan(0);
+    // Pick a keyword from the live description instead of hardcoding one, since the data changes every term.
+    const word = sample.description!.split(/\W+/).find((w) => w.length >= 8)!;
+    expect(applyFilters(courses, F({ q: word.toLowerCase() }), ctx).some((c) => c.id === sample.id)).toBe(true);
   });
 
   it("facet counts agree with the filtered result length", () => {
