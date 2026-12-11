@@ -4,7 +4,7 @@ import { normalizeAll, hasPrereqLanguage, isIntro, isSeniorLevel } from "./norma
 import { applyFilters, facetCounts } from "./filters";
 import { computeProgress, type CompletedCourse } from "./requirements";
 import { buildIcs } from "./ics";
-import { answerLocally, type AtlasContext } from "./localAtlas";
+import { answerLocally, isIRish, type AtlasContext } from "./localAtlas";
 import { coursesConflict } from "./time";
 import { forYou, easyElectives } from "./recommend";
 import { defaultFilters, type Course, type Filters } from "../types";
@@ -196,6 +196,38 @@ describe.skipIf(!have)("real Hyperschedule data", () => {
     expect(a.ids.length).toBeGreaterThan(0);
     expect(a.ids.every((id) => courses.find((x) => x.id === id)!.searchText.toLowerCase().includes(word.slice(0, 5)))).toBe(true);
     expect(answerLocally("zxqv blorptastic", courses, areas, blank).ids).toEqual([]);
+  });
+
+  const refs = (text: string) => [...text.matchAll(/\[\[course:([^\]]+)\]\]/g)].map((m) => courses.find((c) => c.id === m[1])!);
+  const hhmm = (min: number) => `${String(((Math.floor(min / 60) + 11) % 12) + 1).padStart(2, "0")}:${String(min % 60).padStart(2, "0")}${min >= 720 ? "PM" : "AM"}`;
+
+  it("offline Atlas: a pasted schedule plus several requests gives one group per request, none clashing with the pasted times", () => {
+    // paste two real sections the way the registration portal shows them: CODE SECTION DAYS START-END
+    const sched = courses.filter((c) => c.hasTimes && c.meetings.length === 1 && c.meetings[0].days.length >= 2).slice(0, 2);
+    const paste = sched.map((c) => `${c.dept}${String(c.num).padStart(3, "0")}${c.suffix} ${c.affil}-01 ${c.title} ${c.meetings[0].days.join("")} ${hhmm(c.meetings[0].start)}-${hhmm(c.meetings[0].end)} Room 1`).join(" ");
+    const a = answerLocally(`upper level economics, upper level history, that dont conflict with these times: ${paste}`, courses, areas, blank);
+    expect(a.text).toContain("1) ");
+    expect(a.text).toContain("2) ");
+    const shown = refs(a.text);
+    expect(shown.length).toBeGreaterThan(0);
+    for (const c of shown) {
+      expect(["ECON", "HIST"]).toContain(c.dept);
+      expect(c.intro).toBe(false);
+      for (const s of sched) { expect(coursesConflict(c, s)).toBe(false); expect(c.courseKey).not.toBe(s.courseKey); }
+    }
+  });
+
+  it("offline Atlas: typos are corrected ('uper levle histroy')", () => {
+    const a = answerLocally("uper levle histroy classes", courses, areas, blank);
+    expect(a.ids.length).toBeGreaterThan(0);
+    for (const id of a.ids) { const c = courses.find((x) => x.id === id)!; expect(c.dept).toBe("HIST"); expect(c.intro).toBe(false); }
+  });
+
+  it("offline Atlas: 'no upper level IR' also removes international-relations courses taught in government departments", () => {
+    const a = answerLocally("no upper level ir, upper level politics/government, intro economics", courses, areas, blank);
+    const shown = refs(a.text);
+    expect(shown.length).toBeGreaterThan(0);
+    for (const c of shown) expect(isIRish(c) && !c.intro).toBe(false);
   });
 
   it("For You never recommends a clashing or closed section", () => {

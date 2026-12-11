@@ -34,7 +34,7 @@ const STOP = new Set(("a an the and or of for to in on at me my i find show give
   "was were am im i'm you your get got know think anything everything offered offer offering semester term spring fall next these those them they their here still yet " +
   "ok okay hey hi thanks thank lol gonna wanna so but if as by from up out all one two list final finals exam exams workload hard difficult grading grade grades " +
   "homework syllabus rating ratings review reviews gpa college colleges campus student students info information details detail section sections there's " +
-  "any can not you are has had his her our see way lot bit day yes who how get non much many also lab labs currently right now today end ends ending start starts starting gen ed eds noon midnight am pm").split(/\s+/));
+  "any can not you are has had his her our see way lot bit day yes who how get non much many also lab labs currently right now today end ends ending start starts starting gen ed eds noon midnight am pm option options choice choices tho though around").split(/\s+/));
 const isStop = (w: string) => STOP.has(w) || (w.endsWith("s") && STOP.has(w.slice(0, -1)));
 
 const CONCEPTS: { re: RegExp; label: string; areas: string[] }[] = [
@@ -60,7 +60,7 @@ const DEPT_ALIASES: [RegExp, string[]][] = [
   [/\bsoc(?:iology)?\b/, ["SOC"]],
   [/\banthro(?:pology)?\b/, ["ANTH"]],
   [/\bneuro(?:science)?\b/, ["NEUR"]],
-  [/\bir\b/, ["IR"]],
+  [/\bir\b|\binternational relations\b/, ["IR"]],
   [/\bppe\b/, ["PPE"]],
   [/\bpublic policy\b/, ["PPA"]],
   [/\btheat(?:er|re)\b/, ["THEA"]],
@@ -117,6 +117,52 @@ const stem = (w: string) =>
 // whole words plus common endings: "climate" finds "climates", but "basket" does not find "basketball"
 const wordRe = (w: string) => new RegExp(`\\b(?:${esc(w)}|${esc(stem(w))})(?:s|es|ies|ing|ed|al|ic|ics|y)?\\b`);
 
+/** International-relations topics taught inside government and politics departments ("Int'l Pol Economy", "The New Cold War"). */
+const IR_TITLE = /\bint'?l\b|\bintl\b|\binternat\w*|\bglobal\w*|\bforeign\b|\bworld\b|\bcold war\b|\bsecurity\b|\bdiplomac\w*/i;
+const GOV_DEPTS = ["GOVT", "POLI", "POST"];
+export const isIRish = (c: Course) => c.dept === "IR" || (GOV_DEPTS.includes(c.dept) && IR_TITLE.test(c.title));
+
+interface Index { vocab: Set<string>; profIndex: Map<string, string[]>; termDepts: Set<string>; byLen: Map<number, string[]> }
+const indexCache = new WeakMap<Course[], Index>();
+function indexFor(courses: Course[]): Index {
+  const hit = indexCache.get(courses);
+  if (hit) return hit;
+  const profIndex = new Map<string, string[]>();
+  const vocab = new Set<string>();
+  for (const c of courses) {
+    for (const n of c.instructors) {
+      const last = n.toLowerCase().split(/\s+/).pop()!.replace(/[^a-z'-]/g, "");
+      if (last.length >= 3) profIndex.set(last, [...new Set([...(profIndex.get(last) || []), n])]);
+    }
+    for (const w of `${c.title} ${c.description}`.toLowerCase().match(/[a-z']+/g) || []) vocab.add(w);
+  }
+  const byLen = new Map<number, string[]>();
+  for (const w of vocab) byLen.set(w.length, [...(byLen.get(w.length) || []), w]);
+  const idx = { vocab, profIndex, termDepts: new Set(courses.map((c) => c.dept)), byLen };
+  indexCache.set(courses, idx);
+  return idx;
+}
+
+/** Department codes named in a piece of text: nicknames, full names from the data, or a bare code. */
+function deptsIn(s: string, areas: AreaInfo[], idx: Index): string[] {
+  const out = new Set<string>();
+  let t = CONCEPTS.reduce((x, c) => x.replace(new RegExp(c.re.source, "g"), " "), s);
+  for (const [re, codes] of DEPT_ALIASES) if (re.test(t)) { codes.filter((d) => idx.termDepts.has(d)).forEach((d) => out.add(d)); t = t.replace(new RegExp(re.source, "g"), " "); }
+  // full department names from the data ("asian american studies", "music", "spanish")
+  const names = areas
+    .filter((a) => !/^\d/.test(a.area) && idx.termDepts.has(a.area))
+    .map((a) => ({ code: a.area, name: a.description.toLowerCase().replace(/&/g, "and") }))
+    .filter((a) => /^[a-z' ]+$/.test(a.name) && a.name.length >= 3)
+    .sort((a, b) => b.name.length - a.name.length);
+  for (const a of names) {
+    const re = new RegExp(`\\b${esc(a.name)}\\b`);
+    if (re.test(t)) { out.add(a.code); t = t.replace(re, " "); }
+  }
+  // a bare department code typed on its own: "ECON classes", "any POST classes"
+  for (const w of t.match(/[a-z]+/g) || []) if (w.length >= 3 && idx.termDepts.has(w.toUpperCase()) && !idx.vocab.has(w)) out.add(w.toUpperCase());
+  return [...out];
+}
+
 /** One line of plain facts about a section, all read from the data. */
 function describe(c: Course): string {
   const who = c.instructors.length ? c.instructors.join(", ") : "Instructor TBA";
@@ -133,13 +179,17 @@ const onePerCourse = (list: Course[]) => {
 };
 const openFirst = (list: Course[]) => list.filter((c) => c.isOpen).concat(list.filter((c) => !c.isOpen));
 
-export function answerLocally(question: string, courses: Course[], areas: AreaInfo[], ctx: AtlasContext): LocalAnswer {
+interface Extra { preds: ((c: Course) => boolean)[]; notes: string[] }
+type OneAnswer = LocalAnswer & { top: Course[] };
+
+function answerOne(question: string, courses: Course[], areas: AreaInfo[], ctx: AtlasContext, extra: Extra = { preds: [], notes: [] }): OneAnswer {
   const q = question.toLowerCase().replace(/[’‘]/g, "'");
-  const notes: string[] = [];
-  const preds: ((c: Course) => boolean)[] = [];
+  const notes: string[] = [...extra.notes];
+  const preds: ((c: Course) => boolean)[] = [...extra.preds];
   const used = new Set<string>(); // words already understood, so they are not reused as topic keywords
   const useWords = (s: string) => (s.match(/[a-z']+/g) || []).forEach((w) => used.add(w));
-  const termDepts = new Set(courses.map((c) => c.dept));
+  const idx = indexFor(courses);
+  const { termDepts, vocab, profIndex } = idx;
 
   // ---------- course codes: "ECON 52", "gov 101", "csci062" ----------
   const codeHits: { dept: string; num: number; suffix: string; label: string }[] = [];
@@ -158,15 +208,6 @@ export function answerLocally(question: string, courses: Course[], areas: AreaIn
     : [];
 
   // ---------- professors: "Professor Pitney", "classes taught by Lee", or a surname that is not an ordinary word ----------
-  const profIndex = new Map<string, string[]>();
-  const vocab = new Set<string>();
-  for (const c of courses) {
-    for (const n of c.instructors) {
-      const last = n.toLowerCase().split(/\s+/).pop()!.replace(/[^a-z'-]/g, "");
-      if (last.length >= 3) profIndex.set(last, [...new Set([...(profIndex.get(last) || []), n])]);
-    }
-    for (const w of `${c.title} ${c.description}`.toLowerCase().match(/[a-z']+/g) || []) vocab.add(w);
-  }
   const afterTrigger = new Set<string>();
   for (const m of q.matchAll(/\b(?:prof(?:essor)?|dr|taught by|teach(?:es|ing)? by|instructor)\.?\s+([a-z'-]+)(?:\s+([a-z'-]+))?/g)) {
     afterTrigger.add(m[1]);
@@ -183,7 +224,7 @@ export function answerLocally(question: string, courses: Course[], areas: AreaIn
   const avoidIntro = /(?:avoid|exclude|no|skip|without|not)\s+(?:the\s+)?intro(?:ductory)?(?:\s+level)?\s*([a-z\s,/&]*?)(?:\.|\?|$|\bclasses\b|\bcourses\b)/.exec(q);
   const upper = /\b(?:upper[- ]division|advanced|upper[- ]level)\b/.test(q);
   if (avoidIntro) {
-    const d = deptsIn(avoidIntro[1]);
+    const d = deptsIn(avoidIntro[1], areas, idx);
     useWords(avoidIntro[0]);
     if (d.length) { preds.push((c) => !(c.intro && d.includes(c.dept))); notes.push(`no intro ${d.join("/")}`); }
     else { preds.push((c) => !c.intro); notes.push("not intro-level"); }
@@ -256,26 +297,8 @@ export function answerLocally(question: string, courses: Course[], areas: AreaIn
   }
 
   // ---------- departments (soft: dropped if it would hide every topic match) ----------
-  function deptsIn(s: string): string[] {
-    const out = new Set<string>();
-    let t = CONCEPTS.reduce((x, c) => x.replace(new RegExp(c.re.source, "g"), " "), s);
-    for (const [re, codes] of DEPT_ALIASES) if (re.test(t)) { codes.filter((d) => termDepts.has(d)).forEach((d) => out.add(d)); t = t.replace(new RegExp(re.source, "g"), " "); }
-    // full department names from the data ("asian american studies", "music", "spanish")
-    const names = areas
-      .filter((a) => !/^\d/.test(a.area) && termDepts.has(a.area))
-      .map((a) => ({ code: a.area, name: a.description.toLowerCase().replace(/&/g, "and") }))
-      .filter((a) => /^[a-z' ]+$/.test(a.name) && a.name.length >= 3)
-      .sort((a, b) => b.name.length - a.name.length);
-    for (const a of names) {
-      const re = new RegExp(`\\b${esc(a.name)}\\b`);
-      if (re.test(t)) { out.add(a.code); t = t.replace(re, " "); }
-    }
-    // a bare department code typed on its own: "ECON classes", "any POST classes"
-    for (const w of t.match(/[a-z]+/g) || []) if (w.length >= 3 && termDepts.has(w.toUpperCase()) && !vocab.has(w)) out.add(w.toUpperCase());
-    return [...out];
-  }
   const deptSource = q.replace(avoidIntro?.[0] || "§", " ");
-  const depts = codeMatches.length || profNames.length ? [] : deptsIn(deptSource);
+  const depts = codeMatches.length || profNames.length ? [] : deptsIn(deptSource, areas, idx);
   const qWords = new Set(q.match(/[a-z]+/g) || []);
   const deptWords: string[] = []; // the words the student used for the department, reused as topics if the department guess is dropped
   if (depts.length) {
@@ -302,7 +325,8 @@ export function answerLocally(question: string, courses: Course[], areas: AreaIn
     pool = base;
     relaxedNote = "None of those sections match your other filters, so here are all of them.";
   }
-  const inDept = (c: Course) => !depts.length || depts.includes(c.dept);
+  // "IR" also covers international-relations courses taught in government/politics departments
+  const inDept = (c: Course) => !depts.length || depts.includes(c.dept) || (depts.includes("IR") && isIRish(c));
 
   // rank by topic keywords
   let usedKw = false;
@@ -346,7 +370,7 @@ export function answerLocally(question: string, courses: Course[], areas: AreaIn
     } else {
       // never quietly ignore what the student asked about
       const lines = [`Nothing in ${ctx.termKey} mentions “${kw.join(" ")}”${notes.length ? ` (with: ${notes.join(", ")})` : ""}. Try a different word for the topic, or fewer limits.`];
-      return { text: lines.join("\n\n"), ids: [] };
+      return { text: lines.join("\n\n"), ids: [], top: [] };
     }
   } else {
     pool = pool.filter(inDept);
@@ -365,17 +389,17 @@ export function answerLocally(question: string, courses: Course[], areas: AreaIn
     const h = codeHits[0];
     const near = onePerCourse(openFirst(courses.filter((c) => c.dept === h.dept)).sort((a, b) => Math.abs(a.num - h.num) - Math.abs(b.num - h.num))).slice(0, 5);
     lines.push(`${codeHits.map((x) => x.label).join(", ")} ${codeHits.length === 1 ? "is" : "are"} not offered in ${ctx.termKey}.${near.length ? ` Closest ${h.dept} courses by number:` : ""}`);
-    return { text: lines.join("\n\n"), ids: near.map((c) => c.id) };
+    return { text: lines.join("\n\n"), ids: near.map((c) => c.id), top: [] };
   }
 
   if (!understoodSomething) {
     lines.push(`I couldn't connect that to anything in the ${ctx.termKey} course data. I can look up a course code (like ECON 052), a professor, a topic (like “climate” or “elections”), a department, a college, days and times, open seats, prereqs, and clashes with your schedule.`);
-    return { text: lines.join("\n\n"), ids: [] };
+    return { text: lines.join("\n\n"), ids: [], top: [] };
   }
 
   if (pool.length === 0) {
     lines.push(`I read that as: ${notes.join(", ")}. Nothing in ${ctx.termKey} matched all of that. Try dropping a day, time or other limit.`);
-    return { text: lines.join("\n\n"), ids: [] };
+    return { text: lines.join("\n\n"), ids: [], top: [] };
   }
 
   // ---------- direct answers: a specific course, professor, or exact title ----------
@@ -392,7 +416,7 @@ export function answerLocally(question: string, courses: Course[], areas: AreaIn
     if (!codeMatches.length && !profNames.length && notes.length) lines.push(`I read that as: ${notes.join(", ")}.`);
     lines.push(`${who}${sections.length > shown.length ? ` (first ${shown.length} of ${sections.length} sections)` : ""}:`);
     lines.push(shown.map((c) => `• ${describe(c)}`).join("\n"));
-    return { text: lines.join("\n\n"), ids: onePerCourse(shown).map((c) => c.id) };
+    return { text: lines.join("\n\n"), ids: onePerCourse(shown).map((c) => c.id), top: onePerCourse(openFirst(sections)) };
   }
 
   // ---------- general search ----------
@@ -403,5 +427,228 @@ export function answerLocally(question: string, courses: Course[], areas: AreaIn
   const courseCount = onePerCourse(pool).length;
   if (deptDropped) lines.push(`No ${depts.join("/")} course matched “${kw.join(" ")}”, so I searched every department.`);
   lines.push(`I read that as: ${notes.join(", ")}. ${courseCount} course${courseCount === 1 ? "" : "s"} matched; ${top.length === 1 ? "here it is" : `here are the top ${top.length}`}.`);
-  return { text: lines.join("\n\n"), ids: top.map((c) => c.id) };
+  return { text: lines.join("\n\n"), ids: top.map((c) => c.id), top: onePerCourse(openFirst(ordered)) };
+}
+
+// ======================================================================================
+// Front door: cleans up the message, reads a pasted schedule, pulls out exclusions, and
+// splits "upper level gov, upper level spanish, intro IR" into separate requests.
+// ======================================================================================
+
+/** Words a student is likely to misspell; up to two edits are corrected toward these. */
+const KEYWORDS = ["level", "upper", "lower", "intro", "introductory", "literature", "literary", "prerequisite", "options", "conflict", "schedule",
+  "politics", "government", "international", "relations", "classes", "courses", "seminar", "advanced", "division", "requirement", "requirements",
+  "humanities", "psychology", "economics", "philosophy", "history", "english", "spanish", "french", "biology", "chemistry", "computer", "science",
+  "mathematics", "sociology", "anthropology", "professor", "tuesday", "thursday", "wednesday", "monday", "friday", "morning", "afternoon", "evening"];
+const SHORT = ["cant", "dont", "wont", "doesnt", "isnt", "gov", "govt", "econ", "psych", "polisci", "prereq", "prereqs", "cmc", "hmc", "pomona", "pitzer", "scripps", "mudd", "tth", "mwf"];
+
+/** Edit distance where swapping two neighbouring letters counts as one edit ("ltierature"). */
+function osa(a: string, b: string): number {
+  const d: number[][] = Array.from({ length: a.length + 1 }, (_, i) => [i, ...Array(b.length).fill(0)]);
+  for (let j = 1; j <= b.length; j++) d[0][j] = j;
+  for (let i = 1; i <= a.length; i++) for (let j = 1; j <= b.length; j++) {
+    const cost = a[i - 1] === b[j - 1] ? 0 : 1;
+    d[i][j] = Math.min(d[i - 1][j] + 1, d[i][j - 1] + 1, d[i - 1][j - 1] + cost);
+    if (i > 1 && j > 1 && a[i - 1] === b[j - 2] && a[i - 2] === b[j - 1]) d[i][j] = Math.min(d[i][j], d[i - 2][j - 2] + 1);
+  }
+  return d[a.length][b.length];
+}
+
+function fixTypos(q: string, idx: Index): { text: string; fixed: string[] } {
+  const fixed: string[] = [];
+  const known = (w: string) => idx.vocab.has(w) || isStop(w) || idx.profIndex.has(w) || idx.termDepts.has(w.toUpperCase()) || SHORT.includes(w) || KEYWORDS.includes(w)
+    || (w.endsWith("s") && (idx.vocab.has(w.slice(0, -1)) || KEYWORDS.includes(w.slice(0, -1))));
+  const text = q.replace(/[a-z][a-z']{3,}/g, (w) => {
+    if (w.includes("'") || known(w)) return w;
+    let best: string | null = null;
+    for (const k of [...SHORT, ...KEYWORDS]) if (Math.abs(k.length - w.length) <= 2 && osa(w, k) <= (w.length >= 5 ? 2 : 1)) { best = k; break; }
+    if (!best) {
+      outer: for (const len of [w.length, w.length - 1, w.length + 1]) {
+        for (const v of idx.byLen.get(len) || []) if (v[0] === w[0] && osa(w, v) === 1) { best = v; break outer; }
+      }
+    }
+    if (best && best !== w) { fixed.push(`${w}→${best}`); return best; }
+    return w;
+  });
+  return { text, fixed };
+}
+
+interface Block { days: string[]; start: number; end: number; label: string }
+const DAY_LETTER: Record<string, string> = { m: "M", t: "T", w: "W", r: "R", f: "F" };
+const TIME_RANGE = /\b(mtwrf|mtwr|mwf|mw|tr|tth|twr|tw|wf|mf|th|tu|m|t|w|r|f)\s+(\d{1,2}):(\d{2})\s*(am|pm)?\s*[-–—]\s*(\d{1,2}):(\d{2})\s*(am|pm)?/g;
+const CODE_RE = /\b([a-z]{2,5})\s?-?\s?(\d{1,3})([a-z]{0,2})\b/g;
+
+/** Reads a schedule pasted from the portal ("MW 09:35-10:50AM ... TR 02:45-04:00PM") into blocked times. */
+function readPastedSchedule(q: string, idx: Index): { blocks: Block[]; region: [number, number] | null; codes: { dept: string; num: number; suffix: string }[] } {
+  const ms = [...q.matchAll(TIME_RANGE)];
+  if (!ms.length) return { blocks: [], region: null, codes: [] };
+  const blocks = ms.map((m) => {
+    const tok = m[1];
+    const days = tok === "tth" ? ["T", "R"] : tok === "th" ? ["R"] : tok === "tu" ? ["T"] : tok.split("").map((ch) => DAY_LETTER[ch]).filter(Boolean);
+    const endMer = m[7] || m[4] || (Number(m[5]) < 8 || Number(m[5]) === 12 ? "pm" : "am");
+    const end = (Number(m[5]) % 12) * 60 + Number(m[6]) + (endMer === "pm" ? 12 * 60 : 0);
+    let start = (Number(m[2]) % 12) * 60 + Number(m[3]) + ((m[4] || endMer) === "pm" ? 12 * 60 : 0);
+    if (!m[4] && start > end) start -= 12 * 60; // "11:00-12:15PM" starts at 11 AM
+    return { days, start, end, label: `${days.join("")} ${fmtTime(start)} to ${fmtTime(end)}` };
+  });
+  const first = ms[0].index!;
+  const before = q.slice(0, first);
+  const cut = Math.max(before.lastIndexOf(":"), before.lastIndexOf("\n"));
+  const startAt = cut >= 0 ? cut + 1 : first;
+  const lastEnd = ms[ms.length - 1].index! + ms[ms.length - 1][0].length;
+  // the schedule runs on through room and campus details, and stops at the next comma, semicolon, sentence end or blank line
+  const stop = /[,;]|\.\s|\n\n/.exec(q.slice(lastEnd));
+  const endAt = stop ? lastEnd + stop.index : q.length;
+  const codes: { dept: string; num: number; suffix: string }[] = [];
+  for (const m of q.slice(startAt, endAt).matchAll(CODE_RE)) {
+    const dept = CODE_ALIAS[m[1]] || m[1].toUpperCase();
+    if (!idx.termDepts.has(dept) || NOT_CODE.has(m[1]) || /^(am|pm)$/.test(m[3])) continue;
+    codes.push({ dept, num: Number(m[2]), suffix: m[3].toUpperCase() });
+  }
+  return { blocks, region: [startAt, endAt], codes };
+}
+
+/** Courses whose full title appears in the pasted schedule ("The United States Congress MW 09:35..."). */
+function titlesIn(text: string, courses: Course[]): Course[] {
+  const seen = new Set<string>();
+  return courses.filter((c) => {
+    const t = c.title.toLowerCase();
+    if (t.length < 12 || seen.has(c.courseKey) || !text.includes(t)) return false;
+    seen.add(c.courseKey);
+    return true;
+  });
+}
+
+const CONFLICT_PHRASE = /(?:\b(?:that|which|it|they)\s+)?\b(?:do(?:es)?n'?t|does not|do not|can'?t|cant|cannot|won'?t|wont|shouldn'?t|not|no|without)\s+(?:\w+\s+)?(?:clash|conflict|overlap)\w*(?:\s+with)?(?:\s+(?:any of\s+)?(?:these|those|my|the))?(?:\s+(?:times?|classes|courses|schedule))?/g;
+const NEG_LEVEL_DEPT = /\b(?:no|not|avoid|exclude|except|without|skip|nothing)\s+(?:any\s+)?(?:(upper[- ]?(?:level|division)|advanced)|(intro(?:ductory)?|lower[- ]?(?:level|division)))?\s*(?:level\s+)?([a-z/&' ]{2,40}?)(?=\s*(?:classes|courses|class|course)?\s*(?:[,.;()]|$))/g;
+const NEG_PREREQ_TOPIC = /\(?[^,.;()]{0,12}\b(?:can'?t|cant|cannot|no|not|without|shouldn'?t)\b[^,.;()]{0,30}?\b([a-z]{4,})\s+prereqs?\b[^,.;()]{0,10}\)?/g;
+
+/** Does this section's prerequisite sentence point at a topic ("literature"), directly or through a course it names? */
+function prereqMentions(c: Course, topic: string, courses: Course[]): boolean {
+  const stemT = topic.slice(0, 6);
+  const sentences = c.description.split(/(?<=[.!?])\s+/).filter((x) => /prereq|requisite|permission|completion of/i.test(x));
+  for (const s of sentences) {
+    const low = s.toLowerCase();
+    if (low.includes(stemT)) return true;
+    // course numbers named in the sentence: "SPAN 101 PO", or bare "44 or 50" meaning the same department
+    const nums = [...low.matchAll(/\b(?:([a-z]{2,5})\s?)?(\d{2,3})([a-z]?)\b/g)];
+    for (const n of nums) {
+      const dept = n[1] && /^[a-z]{2,5}$/.test(n[1]) && courses.some((x) => x.dept === n[1].toUpperCase()) ? n[1].toUpperCase() : c.dept;
+      const ref = courses.find((x) => x.dept === dept && x.num === Number(n[2]));
+      if (ref && ref.title.toLowerCase().includes(stemT.slice(0, 5))) return true;
+    }
+  }
+  return false;
+}
+
+export function answerLocally(question: string, courses: Course[], areas: AreaInfo[], ctx: AtlasContext): LocalAnswer {
+  const idx = indexFor(courses);
+  let q = question.toLowerCase().replace(/[’‘]/g, "'").replace(/\bpre\s*-?\s*r+e+q+(?:uisites?)?s?\b/g, "prereq");
+  const typo = fixTypos(q, idx);
+  q = typo.text;
+
+  const extra: Extra = { preds: [], notes: [] };
+  const head: string[] = [];
+
+  // ---------- a pasted schedule: block its times and leave its classes out ----------
+  const pasted = readPastedSchedule(q, idx);
+  let request = q;
+  if (pasted.region) {
+    const [a, b] = pasted.region;
+    request = q.slice(0, a) + " " + q.slice(b);
+    const blocks = pasted.blocks;
+    extra.preds.push((c) => c.hasTimes && !c.meetings.some((m) => m.days.length > 0 && blocks.some((bl) => m.days.some((d) => bl.days.includes(d)) && m.start < bl.end && bl.start < m.end)));
+    const skip = [...pasted.codes];
+    // a title pasted without its code only counts if that course meets at one of the pasted times
+    for (const c of titlesIn(q.slice(a, b), courses)) {
+      const atPasted = c.meetings.some((m) => blocks.some((bl) => m.start === bl.start && m.days.join("") === bl.days.join("")));
+      if (atPasted && !skip.some((k) => k.dept === c.dept && k.num === c.num)) skip.push({ dept: c.dept, num: c.num, suffix: c.suffix.toUpperCase() });
+    }
+    extra.preds.push((c) => !skip.some((k) => c.dept === k.dept && c.num === k.num && (!k.suffix || c.suffix.toUpperCase() === k.suffix)));
+    extra.notes.push("fits around your pasted times");
+    const names = skip.map((k) => `${k.dept} ${String(k.num).padStart(3, "0")}${k.suffix}`);
+    head.push(`Working around the times you pasted (${blocks.map((x) => x.label).join("; ")})${names.length ? ` and leaving out ${names.join(", ")}` : ""}.`);
+    request = request.replace(CONFLICT_PHRASE, " ").replace(/\b(?:with\s+)?(?:these|those)\s+times\b/g, " ");
+  }
+
+  // ---------- exclusions: "no upper level IR", "can't have a literature prereq" ----------
+  for (const m of request.matchAll(NEG_PREREQ_TOPIC)) {
+    const topic = m[1];
+    if (/^(have|need|need|require|requires|with|that|this|those|these|class|course|any)$/.test(topic)) continue;
+    extra.preds.push((c) => !prereqMentions(c, topic, courses));
+    extra.notes.push(`no ${topic} prerequisite`);
+    request = request.replace(m[0], " ");
+  }
+  for (const m of [...request.matchAll(NEG_LEVEL_DEPT)]) {
+    const d = deptsIn(m[3], areas, idx);
+    if (!d.length) continue;
+    const upper = !!m[1], intro = !!m[2];
+    const inD = (c: Course) => d.includes(c.dept) || (d.includes("IR") && isIRish(c));
+    extra.preds.push((c) => !(inD(c) && (upper ? !c.intro : intro ? c.intro : true)));
+    extra.notes.push(`no ${upper ? "upper-level " : intro ? "intro " : ""}${d.join("/")}${d.includes("IR") ? " (including international-relations courses in GOVT/POLI/POST)" : ""}`);
+    request = request.replace(m[0], " ");
+  }
+  if (typo.fixed.length) head.push(`(Read ${typo.fixed.map((f) => f.replace("→", " as ")).join(", ")}.)`);
+
+  // ---------- several requests in one message ----------
+  const withoutDepts = (t: string) => {
+    let x = t;
+    for (const [re] of DEPT_ALIASES) x = x.replace(new RegExp(re.source, "g"), " ");
+    for (const a of areas) if (/^[A-Za-z' ]+$/.test(a.description) && a.description.length >= 3) x = x.replace(new RegExp(`\\b${esc(a.description.toLowerCase())}\\b`, "g"), " ");
+    return x;
+  };
+  const pieces = request.split(/[,;\n]|\balso\b|\bplus\b/).flatMap((p) => {
+    const halves = p.split(/\band\b/);
+    if (!(halves.length > 1 && halves.every((h) => deptsIn(h, areas, idx).length))) return [p];
+    // words around the departments ("classes on tuesdays") apply to every half
+    const shared = withoutDepts(p).replace(/\band\b/g, " ");
+    return halves.map((h) => `${h} ${shared}`);
+  }).map((p) => p.trim()).filter((p) => p.replace(/[^a-z0-9]/g, "").length > 0);
+  const hasCode = (p: string) => [...p.matchAll(CODE_RE)].some((m) => !NOT_CODE.has(m[1]) && idx.termDepts.has(CODE_ALIAS[m[1]] || m[1].toUpperCase()));
+  const asks = pieces.filter((p) => deptsIn(p, areas, idx).length || hasCode(p));
+  const modifiers = pieces.filter((p) => !asks.includes(p)).join(" ");
+
+  if (asks.length < 2) {
+    const one = answerOne(request, courses, areas, ctx, extra);
+    return { text: [...head, one.text].join("\n\n"), ids: one.ids };
+  }
+
+  const lines = [...head];
+  if (extra.notes.length > 1 || (extra.notes.length && !pasted.region)) lines.push(`For every request: ${extra.notes.filter((n) => n !== "fits around your pasted times").join(", ")}.`);
+  const groups: { label: string; options: Course[] }[] = [];
+  asks.forEach((ask, i) => {
+    const label = ask.replace(/^(?:and\s+|i\s+(?:want|need|would like)\s+(?:a\s+|an\s+|some\s+)?|some\s+|any\s+|a\s+|an\s+)+/, "").replace(/\s+(?:class|classes|course|courses)(?:\s+.*)?$/, "").trim();
+    const r = answerOne(`${ask} ${modifiers}`, courses, areas, ctx, extra);
+    const wantsSenior = /\bsenior\b|\bthesis\b|\bcapstone\b|\bresearch\b/.test(ask);
+    const open = r.top.filter((c) => c.isOpen && (wantsSenior || !c.senior));
+    const full = r.top.length - open.length;
+    groups.push({ label, options: open });
+    if (!open.length) {
+      lines.push(`${i + 1}) ${label}: nothing open that fits.${full ? ` ${full} matching course${full === 1 ? " is" : "s are"} full.` : ""}`);
+      return;
+    }
+    const shown = open.slice(0, 5);
+    lines.push(`${i + 1}) ${label}: ${open.length} open option${open.length === 1 ? "" : "s"}${open.length > shown.length ? ` (top ${shown.length} shown)` : ""}${full ? `, plus ${full} full` : ""}.\n${shown.map((c) => `[[course:${c.id}]]`).join("")}`);
+  });
+
+  // ---------- one pick per request that do not clash with each other ----------
+  const pick: Course[] = [];
+  const search = (g: number): boolean => {
+    if (g === groups.length) return true;
+    if (!groups[g].options.length) return search(g + 1);
+    for (const c of groups[g].options.slice(0, 8)) {
+      if (pick.some((p) => coursesConflict(p, c))) continue;
+      pick.push(c);
+      if (search(g + 1)) return true;
+      pick.pop();
+    }
+    return false;
+  };
+  if (groups.filter((g) => g.options.length).length >= 2) {
+    lines.push(search(0)
+      ? `One combination with no clashes: ${pick.map((c) => `${c.code} (${fmtMeetings(c)})`).join(" + ")}.`
+      : "I couldn't find one open option from every request that avoids all the others.");
+  }
+  lines.push("Seat counts come from the latest snapshot, so check the portal before you register.");
+  return { text: lines.join("\n\n"), ids: [] };
 }
