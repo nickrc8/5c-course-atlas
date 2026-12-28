@@ -99,7 +99,7 @@ function Body() {
     <main className={`main ${switching ? "is-switching" : ""}`}>
       {error && <div className="alert alert-warn" role="alert">{error} <button className="link" onClick={() => reload()}>Retry</button></div>}
       {source === "snapshot" && (
-        <div className="banner">Showing a periodic snapshot of Hyperschedule data (refreshed by GitHub Actions). Seat counts can lag by up to about half an hour. Click “Last synced” to re-check.</div>
+        <div className="banner">Showing a periodic snapshot of Hyperschedule data (refreshed by GitHub Actions). Seat counts can lag by several hours, so check your registration portal before counting on an open seat. Click “Last synced” to re-check.</div>
       )}
       {tab === "search" && <SearchView />}
       {tab === "schedule" && <ScheduleView />}
