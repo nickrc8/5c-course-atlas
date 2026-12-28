@@ -4,6 +4,7 @@ import { useData } from "../data";
 import { useStore } from "../store";
 import { FULL_NAME, profLinks } from "../lib/links";
 import { CampusBadge, AddButton, SeatPill } from "./common";
+import { useDialog } from "./useDialog";
 import { fmtMeetings } from "../lib/time";
 import { CAMPUS_NAMES } from "../types";
 import { termLabel } from "../lib/hyperschedule";
@@ -19,12 +20,7 @@ export function ProfessorDrawer() {
   const [tag, setTag] = useState("");
 
   useEffect(() => { setText(note?.text || ""); setTags(note?.tags || []); setTag(""); }, [name]); // eslint-disable-line react-hooks/exhaustive-deps
-  useEffect(() => {
-    if (!name) return;
-    const h = (e: KeyboardEvent) => { if (e.key === "Escape") close(null); };
-    window.addEventListener("keydown", h);
-    return () => window.removeEventListener("keydown", h);
-  }, [name, close]);
+  const ref = useDialog<HTMLElement>(!!name, () => close(null));
 
   const sections = useMemo(() => (name ? courses.filter((c) => c.instructors.some((i) => i.toLowerCase() === name.toLowerCase())) : []), [courses, name]);
   if (!name) return null;
@@ -41,7 +37,7 @@ export function ProfessorDrawer() {
 
   return (
     <div className="drawer-scrim" onMouseDown={(e) => { if (e.target === e.currentTarget) close(null); }}>
-      <aside className="drawer" role="dialog" aria-modal="true" aria-label={`Professor card for ${name}`}>
+      <aside ref={ref} className="drawer" role="dialog" aria-modal="true" aria-label={`Professor card for ${name}`}>
         <div className="drawer-head">
           <div>
             <h2 className="drawer-title">{name}</h2>

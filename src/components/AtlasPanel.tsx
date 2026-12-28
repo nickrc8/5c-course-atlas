@@ -5,6 +5,7 @@ import { AtlasUnavailable, askAtlas, atlasConfigured, splitReply, type ChatMsg }
 import { answerLocally } from "../lib/localAtlas";
 import { AddButton, CampusBadge, Instructors, SeatPill } from "./common";
 import { fmtMeetings } from "../lib/time";
+import { useDialog } from "./useDialog";
 
 interface Msg { role: "user" | "assistant"; content: string; ids?: string[]; mode?: "claude" | "offline"; error?: boolean }
 
@@ -16,8 +17,6 @@ const SUGGESTIONS = [
 
 export function MiniCourseCard({ id }: { id: string }) {
   const { byId } = useData();
-  const openProf = useUI((s) => s.openProf);
-  void openProf;
   const c = byId.get(id);
   if (!c) return null; // never show a course that is not in the loaded dataset
   return (
@@ -45,12 +44,7 @@ export function AtlasPanel() {
 
   useEffect(() => { if (open && llm === null) atlasConfigured().then(setLlm); }, [open, llm]);
   useEffect(() => { endRef.current?.scrollIntoView({ block: "end" }); }, [msgs, busy, open]);
-  useEffect(() => {
-    if (!open) return;
-    const h = (e: KeyboardEvent) => { if (e.key === "Escape") setOpen(false); };
-    window.addEventListener("keydown", h);
-    return () => window.removeEventListener("keydown", h);
-  }, [open, setOpen]);
+  const ref = useDialog<HTMLElement>(open, () => setOpen(false), ".fab");
 
   const send = async (text: string) => {
     const q = text.trim();
@@ -87,7 +81,7 @@ export function AtlasPanel() {
   }
   return (
     <div className="drawer-scrim atlas-scrim" onMouseDown={(e) => { if (e.target === e.currentTarget) setOpen(false); }}>
-      <aside className="drawer atlas" role="dialog" aria-label="Ask Atlas">
+      <aside ref={ref} className="drawer atlas" role="dialog" aria-modal="true" aria-label="Ask Atlas">
         <div className="drawer-head">
           <div>
             <h2 className="drawer-title">✦ Ask Atlas</h2>
@@ -95,7 +89,7 @@ export function AtlasPanel() {
           </div>
           <button className="icon-btn" onClick={() => setOpen(false)} aria-label="Close">✕</button>
         </div>
-        <div className="chat">
+        <div className="chat" aria-live="polite">
           {msgs.length === 0 && (
             <div className="chat-intro">
               <p>Ask in plain language. Every course I show comes from the live course data for {ctx.termKey}, never from memory. I can see your college{ctx.college ? ` (${ctx.college})` : ""}, majors, unmet requirements, schedule and blocked times.</p>
@@ -121,7 +115,7 @@ export function AtlasPanel() {
           <div ref={endRef} />
         </div>
         <form className="chat-input" onSubmit={(e) => { e.preventDefault(); void send(input); }}>
-          <input className="input" value={input} onChange={(e) => setInput(e.target.value)} placeholder="e.g. open Tu/Th class after 11 with no prereqs" aria-label="Ask Atlas" disabled={busy} />
+          <input className="input" data-autofocus value={input} onChange={(e) => setInput(e.target.value)} placeholder="e.g. open Tu/Th class after 11 with no prereqs" aria-label="Ask Atlas" disabled={busy} />
           <button className="btn btn-primary" disabled={busy || !input.trim()}>Ask</button>
         </form>
       </aside>

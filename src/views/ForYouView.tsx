@@ -46,7 +46,7 @@ export function ForYouView() {
           {interests.length === 0 && <span className="muted tiny">e.g. film, climate, statistics, poetry</span>}
         </div>
         <div className="form-row">
-          <input className="input grow" placeholder="Add an interest (matched against titles and descriptions)" value={tag} onChange={(e) => setTag(e.target.value)} onKeyDown={(e) => { if (e.key === "Enter") addTag(); }} />
+          <input className="input grow" aria-label="Add an interest" placeholder="Add an interest (matched against titles and descriptions)" value={tag} onChange={(e) => setTag(e.target.value)} onKeyDown={(e) => { if (e.key === "Enter") addTag(); }} />
           <button className="btn" disabled={!tag.trim()} onClick={addTag}>Add</button>
         </div>
         <p className="hint">Using: {college ? `home college ${college}` : "no home college yet"}; {majors.length ? `major ${majors.map((m) => m.name).join(", ")}` : "no major"}; {active.length} active course{active.length === 1 ? "" : "s"} in your schedule{filters.blocks.length ? `; ${filters.blocks.length} blocked window${filters.blocks.length === 1 ? "" : "s"}` : ""}.</p>

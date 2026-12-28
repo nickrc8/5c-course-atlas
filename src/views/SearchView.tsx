@@ -6,6 +6,7 @@ import { FilterSidebar } from "../components/FilterSidebar";
 import { CourseRow } from "../components/CourseRow";
 import { Empty } from "../components/common";
 import { useUI } from "../ui";
+import { useDialog } from "../components/useDialog";
 
 const PAGE = 50;
 
@@ -17,6 +18,7 @@ export function SearchView() {
   const { active } = useSchedule();
   const filtersOpen = useUI((s) => s.filtersOpen);
   const setFiltersOpen = useUI((s) => s.setFiltersOpen);
+  const filtersRef = useDialog<HTMLElement>(filtersOpen, () => setFiltersOpen(false), ".filters-btn");
   const [sort, setSort] = useState<SortKey>("code");
   const [shown, setShown] = useState(PAGE);
   const [q, setQ] = useState(f.q);
@@ -33,18 +35,19 @@ export function SearchView() {
 
   return (
     <div className="layout">
-      <aside className={`sidebar ${filtersOpen ? "open" : ""}`}>
+      <aside ref={filtersRef} className={`sidebar ${filtersOpen ? "open" : ""}`} aria-label="Filters">
         <button className="sidebar-close btn" onClick={() => setFiltersOpen(false)}>Show {results.length} results</button>
         <FilterSidebar />
       </aside>
-      <section className="results" aria-live="polite">
+      <section className="results">
+        <h1 className="sr-only">Course search</h1>
         <div className="searchbar">
           <input className="input input-lg" type="search" placeholder="Search by code, title, professor, department or keyword in the description…"
             value={q} onChange={(e) => setQ(e.target.value)} aria-label="Search courses" />
           <button className="btn filters-btn" onClick={() => setFiltersOpen(true)}>Filters</button>
         </div>
         <div className="results-head">
-          <span><strong>{results.length.toLocaleString()}</strong> of {courses.length.toLocaleString()} sections</span>
+          <span role="status"><strong>{results.length.toLocaleString()}</strong> of {courses.length.toLocaleString()} sections</span>
           <label className="sort">Sort
             <select className="input" value={sort} onChange={(e) => setSort(e.target.value as SortKey)}>
               <option value="code">Course code</option>

@@ -64,7 +64,7 @@ function Nav() {
               <select className="input term-select" value={termKey} onChange={(e) => setTerm(e.target.value)} aria-label="Term" disabled={switching}>
                 {terms.map((t) => { const k = `${t.term}${t.year}`; return <option key={k} value={k}>{termLabel(k)}</option>; })}
               </select>
-              <button className="sync" onClick={() => reload()} disabled={switching} title={`Last synced ${new Date(fetchedAt).toLocaleString()}. ${source === "edge" ? "Live through the Edge Function." : "From the GitHub Actions snapshot."} Click to refresh.`}>
+              <button className="sync" onClick={() => reload()} disabled={switching} title={`Last synced ${new Date(fetchedAt).toLocaleString()}. ${source === "edge" ? "Live through the Edge Function." : "From the GitHub Actions snapshot."} Click to refresh.`} aria-label={switching ? "Syncing" : `Last synced ${timeAgo(fetchedAt)}. Refresh`}>
                 <span className={`sync-dot ${source === "edge" ? "live" : "snap"}`} />
                 <span className="sync-text">{switching ? "Syncing…" : `Last synced ${timeAgo(fetchedAt)}`}</span>
               </button>
@@ -96,10 +96,10 @@ function Body() {
     );
   }
   return (
-    <main className={`main ${switching ? "is-switching" : ""}`}>
+    <main tabIndex={-1} className={`main ${switching ? "is-switching" : ""}`}>
       {error && <div className="alert alert-warn" role="alert">{error} <button className="link" onClick={() => reload()}>Retry</button></div>}
       {source === "snapshot" && (
-        <div className="banner">Showing a periodic snapshot of Hyperschedule data (refreshed by GitHub Actions). Seat counts can lag by several hours, so check your registration portal before counting on an open seat. Click “Last synced” to re-check.</div>
+        <div className="banner">Saved copy of Hyperschedule data. Seat counts can lag by several hours, so check your registration portal before counting on an open seat. <button className="link" onClick={() => reload()}>Re-check now</button></div>
       )}
       {tab === "search" && <SearchView />}
       {tab === "schedule" && <ScheduleView />}
@@ -118,10 +118,12 @@ export default function App() {
   useEffect(() => { void initAuth(); }, []);
   return (
     <DataProvider>
+      <button className="skip btn" onClick={() => document.querySelector<HTMLElement>("main")?.focus()}>Skip to content</button>
       <Nav />
       <Body />
-      <ProfessorDrawer />
       <AtlasPanel />
+      {/* after Atlas, so a professor card opened from the chat sits on top of it */}
+      <ProfessorDrawer />
       <AuthModal />
     </DataProvider>
   );

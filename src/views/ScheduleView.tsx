@@ -72,9 +72,12 @@ export function ScheduleView() {
 
   if (resolved.length === 0 && missing.length === 0) {
     return (
+      <>
+      <h1 className="sr-only">My Schedule</h1>
       <Empty title="Your schedule is empty">
         Find courses in <button className="link" onClick={() => setTab("search")}>Search</button>, <button className="link" onClick={() => setTab("foryou")}>For You</button> or ask Atlas, then add them here. Everything saves in this browser.
       </Empty>
+      </>
     );
   }
 

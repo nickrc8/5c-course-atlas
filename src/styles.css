@@ -9,15 +9,15 @@
   --accent: #4f46e5;
   --accent-ink: #ffffff;
   --accent-soft: #eceafd;
-  --ok: #15803d; --ok-soft: #dcf5e3;
-  --warn: #b45309; --warn-soft: #fdf0d3;
+  --ok: #166534; --ok-soft: #dcf5e3;
+  --warn: #9a4608; --warn-soft: #fdf0d3;
   --bad: #b91c1c; --bad-soft: #fde4e4;
   --shadow: 0 1px 2px rgba(20, 18, 10, 0.05), 0 4px 14px rgba(20, 18, 10, 0.05);
   --po-fg: #1d4ed8; --po-bg: #e3ebff;
   --cm-fg: #9f1239; --cm-bg: #fde4ea;
   --sc-fg: #166534; --sc-bg: #dcf3e2;
   --hm-fg: #854d0e; --hm-bg: #fbeebb;
-  --pz-fg: #c2410c; --pz-bg: #ffe5d3;
+  --pz-fg: #a8380a; --pz-bg: #ffe5d3;
   --font: "Inter", system-ui, -apple-system, "Segoe UI", sans-serif;
   --serif: "Newsreader", Georgia, "Times New Roman", serif;
   --mono: ui-monospace, "SF Mono", Menlo, Consolas, monospace;
@@ -334,12 +334,15 @@ textarea.input { resize: vertical; }
 
 /* ---------- misc ---------- */
 .skip { position: absolute; left: -999px; }
+.skip:focus { left: 8px; top: 8px; z-index: 100; }
+.sr-only { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
+main:focus { outline: none; }
 
 /* ---------- responsive ---------- */
 @media (max-width: 900px) {
   .layout { grid-template-columns: 1fr; }
-  .sidebar { position: fixed; inset: 0; z-index: 70; max-height: none; border-radius: 0; transform: translateX(-102%); transition: transform 0.2s; padding-top: 8px; }
-  .sidebar.open { transform: none; }
+  .sidebar { position: fixed; inset: 0; z-index: 70; max-height: none; border-radius: 0; transform: translateX(-102%); visibility: hidden; transition: transform 0.2s, visibility 0.2s; padding-top: 8px; }
+  .sidebar.open { transform: none; visibility: visible; }
   .sidebar-close { display: flex; width: 100%; margin: 8px 0; position: sticky; top: 0; z-index: 2; background: var(--accent); color: var(--accent-ink); border-color: var(--accent); }
   .filters-btn { display: inline-flex; }
   .reqs-head { grid-template-columns: 1fr; }
@@ -356,6 +359,8 @@ textarea.input { resize: vertical; }
   .sched-row .row-side { grid-column: 2; }
   .h1 { font-size: 25px; }
   .nav { position: static; }
+  .tabs { flex-wrap: wrap; flex-basis: 100%; order: 3; overflow: visible; }
+  .banner { font-size: 12.5px; padding: 8px 10px; }
   .searchbar { top: 0; }
   .nav-row { gap: 8px; padding: 8px 12px; }
   .term-select { max-width: 130px; }

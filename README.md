@@ -11,7 +11,7 @@ Course search, scheduling, graduation-requirement tracking and an AI advisor for
 Hyperschedule sends no CORS headers, so a browser cannot call it directly. Two paths, same JSON envelope `{ fetchedAt, data }`:
 
 1. **Supabase Edge Function `hyperschedule`** (live, cached 5 min). Used when `public/config.json` has a Supabase URL and anon key.
-2. **GitHub Actions snapshot** in `public/data/`. `.github/workflows/deploy.yml` fetches the 3 latest terms on every push and every 30 minutes, then rebuilds and deploys. This is the fallback and works with zero setup.
+2. **GitHub Actions snapshot** in `public/data/`. `.github/workflows/deploy.yml` fetches the 3 latest terms on every push and on a half-hourly schedule that GitHub often runs hours late, then rebuilds and deploys. This is the fallback and works with zero setup.
 
 The nav bar shows "Last synced …" and a dot: green = live through the Edge Function, amber = snapshot.
 

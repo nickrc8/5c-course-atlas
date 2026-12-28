@@ -221,7 +221,7 @@ function Setup() {
         <button className="btn btn-primary" disabled={!pick} onClick={addDept}>Add</button>
       </div>
       <div className="form-row">
-        <input className="input grow" placeholder="Or a custom name (e.g. Dual Degree, off-campus major)" value={custom} onChange={(e) => setCustom(e.target.value)} />
+        <input className="input grow" aria-label="Custom major or minor name" placeholder="Or a custom name (e.g. Dual Degree, off-campus major)" value={custom} onChange={(e) => setCustom(e.target.value)} />
         <input className="input" placeholder="Dept codes (optional)" value={customDepts} onChange={(e) => setCustomDepts(e.target.value)} aria-label="Department codes" />
         <button className="btn" disabled={!custom.trim()} onClick={addCustom}>Add</button>
       </div>
@@ -274,16 +274,16 @@ function CustomForm() {
           {programs.length === 0 && <option value="">(add a major or minor first)</option>}
           {programs.map((p) => <option key={`${p.scope}:${p.name}`} value={`${p.scope}:${p.name}`}>{p.scope === "major" ? "Major" : "Minor"}: {p.name}</option>)}
         </select>
-        <input className="input" placeholder="Requirement name" value={title} onChange={(e) => setTitle(e.target.value)} />
+        <input className="input" aria-label="Requirement name" placeholder="Requirement name" value={title} onChange={(e) => setTitle(e.target.value)} />
         <input className="input" type="number" min={1} value={needed} onChange={(e) => setNeeded(Number(e.target.value))} aria-label="Courses needed" />
         <select className="input" value={dept} onChange={(e) => setDept(e.target.value)} aria-label="Counts: any course in department">
           <option value="">Any course in department…</option>
           {depts.map((d) => <option key={d} value={d}>{d}{deptName(d) !== d ? ` · ${deptName(d)}` : ""}</option>)}
         </select>
-        <input className="input" placeholder="Min number (e.g. 100)" value={minNum} onChange={(e) => setMinNum(e.target.value.replace(/\D/g, ""))} />
-        <input className="input" placeholder="Max number" value={maxNum} onChange={(e) => setMaxNum(e.target.value.replace(/\D/g, ""))} />
+        <input className="input" aria-label="Minimum course number" placeholder="Min number (e.g. 100)" value={minNum} onChange={(e) => setMinNum(e.target.value.replace(/\D/g, ""))} />
+        <input className="input" aria-label="Maximum course number" placeholder="Max number" value={maxNum} onChange={(e) => setMaxNum(e.target.value.replace(/\D/g, ""))} />
       </div>
-      <textarea className="input" rows={2} placeholder="Or specific courses that count, separated by commas: GOVT 020 CM, POLI 120" value={codes} onChange={(e) => setCodes(e.target.value)} />
+      <textarea className="input" rows={2} aria-label="Specific courses that count" placeholder="Or specific courses that count, separated by commas: GOVT 020 CM, POLI 120" value={codes} onChange={(e) => setCodes(e.target.value)} />
       {err && <p className="hint warn">{err}</p>}
       <button className="btn btn-primary" onClick={submit}>Add requirement</button>
     </section>
@@ -343,8 +343,8 @@ function Completed() {
       <details className="manual">
         <summary>Enter a past course by hand</summary>
         <div className="form-grid">
-          <input className="input" placeholder="Code, e.g. CSCI 062 PO" value={mCode} onChange={(e) => setMCode(e.target.value)} />
-          <input className="input" placeholder="Title (optional)" value={mTitle} onChange={(e) => setMTitle(e.target.value)} />
+          <input className="input" aria-label="Course code" placeholder="Code, e.g. CSCI 062 PO" value={mCode} onChange={(e) => setMCode(e.target.value)} />
+          <input className="input" aria-label="Course title" placeholder="Title (optional)" value={mTitle} onChange={(e) => setMTitle(e.target.value)} />
           <input className="input" type="number" min={0} step={0.25} value={mCredits} onChange={(e) => setMCredits(Number(e.target.value))} aria-label="Course credits" />
         </div>
         <div className="label">Requirement tags it earned</div>
