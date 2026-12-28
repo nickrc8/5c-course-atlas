@@ -6,7 +6,7 @@ const UPSTREAM = "https://banana.hyperschedule.io/v4";
 const TTL_MS: Record<string, number> = { terms: 60 * 60_000, areas: 60 * 60_000, sections: 5 * 60_000 };
 
 const CORS = {
-  "access-control-allow-origin": "*",
+  "access-control-allow-origin": Deno.env.get("ALLOWED_ORIGIN") || "*",
   "access-control-allow-headers": "authorization, x-client-info, apikey, content-type",
   "access-control-allow-methods": "GET, OPTIONS",
 };
@@ -44,7 +44,9 @@ Deno.serve(async (req) => {
   if (resource === "terms") path = "/term/all";
   else if (resource === "areas") path = "/course-areas";
   else if (resource === "sections") {
-    if (!/^(FA|SP|SU)\d{4}$/.test(term)) return json(JSON.stringify({ error: "term must look like SP2027" }), 400);
+    const year = Number(/^(?:FA|SP|SU)(\d{4})$/.exec(term)?.[1]);
+    // a narrow year range keeps made-up terms from filling the cache and hammering Hyperschedule
+    if (!(year >= 2018 && year <= new Date().getUTCFullYear() + 2)) return json(JSON.stringify({ error: "term must look like SP2027" }), 400);
     path = `/sections/${term}`;
   } else return json(JSON.stringify({ error: "resource must be terms, areas or sections" }), 400);
 
@@ -61,7 +63,10 @@ Deno.serve(async (req) => {
       cache.set(key, entry);
     } catch (e) {
       if (hit) { entry = hit; stale = true; } // serve stale rather than fail
-      else return json(JSON.stringify({ error: (e as Error).message }), 502);
+      else {
+        console.error("upstream failed:", (e as Error).message);
+        return json(JSON.stringify({ error: "Hyperschedule is not reachable right now." }), 502);
+      }
     }
   }
 

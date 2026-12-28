@@ -11,7 +11,7 @@ const UPSTREAM = "https://banana.hyperschedule.io/v4";
 const MODEL = Deno.env.get("ATLAS_MODEL") || "claude-sonnet-5-5";
 const ANTHROPIC_URL = `${Deno.env.get("ANTHROPIC_BASE_URL") || "https://api.anthropic.com"}/v1/messages`;
 const CORS = {
-  "access-control-allow-origin": "*",
+  "access-control-allow-origin": Deno.env.get("ALLOWED_ORIGIN") || "*", // set to the site's origin in production
   "access-control-allow-headers": "authorization, x-client-info, apikey, content-type",
   "access-control-allow-methods": "POST, OPTIONS",
 };
@@ -23,9 +23,25 @@ function limited(ip: string): boolean {
   const now = Date.now();
   const list = (hits.get(ip) || []).filter((t) => now - t < 10 * 60_000);
   list.push(now);
+  if (hits.size > 5000) hits.clear();
   hits.set(ip, list);
   return list.length > 20;
 }
+
+// A ceiling across all visitors, so rotating addresses cannot run up the model bill without limit.
+// Per isolate, so also set a spend limit in the Anthropic console.
+const DAILY_LIMIT = Number(Deno.env.get("ATLAS_DAILY_LIMIT")) || 300;
+let day = "", used = 0;
+function overDailyLimit(): boolean {
+  const today = new Date().toISOString().slice(0, 10);
+  if (today !== day) { day = today; used = 0; }
+  return ++used > DAILY_LIMIT;
+}
+
+const MAX_BODY = 40_000;
+const clip = (v: unknown, n: number) => (typeof v === "string" ? v.slice(0, n) : "");
+const clipList = (v: unknown, count: number, len: number) =>
+  (Array.isArray(v) ? v : []).filter((x): x is string => typeof x === "string").slice(0, count).map((x) => x.slice(0, len));
 
 // ---------- data ----------
 interface Meeting { days: string[]; start: number; end: number; loc: string }
@@ -212,25 +228,33 @@ async function callClaude(key: string, messages: unknown[], system: string) {
 Deno.serve(async (req) => {
   if (req.method === "OPTIONS") return new Response(null, { status: 204, headers: CORS });
   if (req.method !== "POST") return json({ error: "POST only" }, 405);
-  const ip = req.headers.get("x-forwarded-for")?.split(",")[0]?.trim() || "unknown";
+  // The first x-forwarded-for entry is whatever the caller typed, so prefer the edge's own header.
+  const ip = req.headers.get("cf-connecting-ip") || req.headers.get("x-forwarded-for")?.split(",").pop()?.trim() || "unknown";
   if (limited(ip)) return json({ error: "Slow down a little: too many questions in a short time." }, 429);
 
   const key = Deno.env.get("ANTHROPIC_API_KEY");
   if (!key) return json({ code: "no_api_key", error: "ANTHROPIC_API_KEY is not set for this function." }, 503);
 
+  if (Number(req.headers.get("content-length") || 0) > MAX_BODY) return json({ error: "Request too large" }, 413);
   let body: any;
-  try { body = await req.json(); } catch { return json({ error: "Bad JSON" }, 400); }
+  try {
+    const raw = await req.text();
+    if (raw.length > MAX_BODY) return json({ error: "Request too large" }, 413);
+    body = JSON.parse(raw);
+  } catch { return json({ error: "Bad JSON" }, 400); }
+  if (!body || typeof body !== "object") return json({ error: "Bad JSON" }, 400);
   const termKey = String(body.termKey || body.context?.termKey || "");
   if (!/^(FA|SP|SU)\d{4}$/.test(termKey)) return json({ error: "termKey must look like SP2027" }, 400);
   const msgs = (Array.isArray(body.messages) ? body.messages : []).slice(-12)
     .filter((m: any) => (m?.role === "user" || m?.role === "assistant") && typeof m.content === "string")
     .map((m: any) => ({ role: m.role, content: m.content.slice(0, 2000) }));
   if (msgs.length === 0 || msgs[msgs.length - 1].role !== "user") return json({ error: "Last message must be from the user" }, 400);
+  if (overDailyLimit()) return json({ error: "Ask Atlas has reached today's question limit. Search and filters still work." }, 429);
 
   const c = body.context || {};
   const ctx: Ctx = {
-    scheduleIds: (Array.isArray(c.scheduleIds) ? c.scheduleIds : []).filter((x: unknown) => typeof x === "string").slice(0, 40),
-    blocks: (Array.isArray(c.blocks) ? c.blocks : []).slice(0, 12).map((b: any) => ({ days: Array.isArray(b.days) ? b.days : [], start: Number(b.start) || 0, end: Number(b.end) || 0 })),
+    scheduleIds: clipList(c.scheduleIds, 40, 80),
+    blocks: (Array.isArray(c.blocks) ? c.blocks : []).slice(0, 12).map((b: any) => ({ days: clipList(b?.days, 7, 1), start: Number(b?.start) || 0, end: Number(b?.end) || 0 })),
   };
 
   try {
@@ -238,8 +262,8 @@ Deno.serve(async (req) => {
     const byId = new Map(all.map((s) => [s.id, s] as const));
     const sched = ctx.scheduleIds.map((id) => byId.get(id)).filter(Boolean) as Sec[];
     const studentContext = {
-      term: termKey, home_college: c.college || "not set", majors: c.majors || [], minors: c.minors || [],
-      unmet_requirements: (c.unmetTitles || []).slice(0, 40), unmet_requirement_area_codes: (c.unmetAreas || []).slice(0, 60),
+      term: termKey, home_college: clip(c.college, 4) || "not set", majors: clipList(c.majors, 6, 80), minors: clipList(c.minors, 6, 80),
+      unmet_requirements: clipList(c.unmetTitles, 40, 120), unmet_requirement_area_codes: clipList(c.unmetAreas, 60, 12),
       current_schedule: sched.map((s) => `${s.code} ${s.title} (${meetStr(s)})`),
       blocked_times: ctx.blocks.map((b) => `${b.days.join("")} ${fmt(b.start)}-${fmt(b.end)}`),
     };
@@ -280,6 +304,7 @@ Deno.serve(async (req) => {
     }).replace(/\n{3,}/g, "\n\n");
     return json({ reply, courseIds });
   } catch (e) {
-    return json({ error: (e as Error).message }, 502);
+    console.error("atlas failed:", (e as Error).message); // details stay in the server log
+    return json({ error: "The advisor could not finish that request." }, 502);
   }
 });
