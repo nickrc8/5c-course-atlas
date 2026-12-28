@@ -136,7 +136,16 @@ export async function signOut() {
 /** For shared computers: sign out and remove the schedule, notes and requirements from this browser. */
 export async function signOutAndClear() {
   clearTimeout(pushTimer);
-  await signOut();
+  const c = await getClient();
+  if (status.user) {
+    // don't throw away changes that never reached the account
+    try { await push(status.user); }
+    catch { throw new Error("Couldn't save your latest changes to your account, so nothing was cleared. Try again when you're online."); }
+  }
+  // "local" drops this browser's session even if the server can't be reached. A session left behind
+  // would sync the emptied data over the cloud copy.
+  await c?.auth.signOut({ scope: "local" });
+  emit({ user: null, sync: "signed-out", message: "" });
   useStore.getState().replaceUserData(emptyUserData());
   setOwner(null);
 }

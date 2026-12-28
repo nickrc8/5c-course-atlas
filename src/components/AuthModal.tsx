@@ -43,7 +43,8 @@ export function AuthModal() {
           <p>Signed in as <strong>{auth.user.email}</strong>.</p>
           <p className="muted">{auth.sync === "synced" ? "Your schedule, college, majors, minors and completed requirements are synced to the cloud." : auth.sync === "syncing" ? "Syncing…" : auth.sync === "error" ? `Sync problem: ${auth.message}` : ""}</p>
           <button className="btn" onClick={async () => { await signOut(); setOpen(false); }}>Sign out</button>
-          <button className="btn btn-quiet" onClick={async () => { if (confirm("Sign out and remove your schedule, notes and requirements from this browser? The synced cloud copy stays in your account.")) { await signOutAndClear(); setOpen(false); } }}>Sign out and clear this browser</button>
+          <button className="btn btn-quiet" onClick={async () => { if (confirm("Sign out and remove your schedule, notes and requirements from this browser? The synced cloud copy stays in your account.")) { setErr(""); try { await signOutAndClear(); setOpen(false); } catch (x) { setErr((x as Error).message); } } }}>Sign out and clear this browser</button>
+          {err && <p className="hint warn" role="alert">{err}</p>}
           <p className="hint">Plain sign out keeps a copy in this browser. On a shared computer, clear it.</p>
         </div>
       ) : (
@@ -61,8 +62,8 @@ export function AuthModal() {
               <div className="or"><span>or use email</span></div>
               <div className="seg" role="group"><button className={mode === "in" ? "on" : ""} onClick={() => setMode("in")}>Sign in</button><button className={mode === "up" ? "on" : ""} onClick={() => setMode("up")}>Create account</button></div>
               <form onSubmit={submit} className="auth-form">
-                <input className="input" type="email" required placeholder="Email" autoComplete="email" value={email} onChange={(e) => setEmail(e.target.value)} />
-                <input className="input" type="password" required minLength={8} placeholder="Password (8+ characters)" autoComplete={mode === "in" ? "current-password" : "new-password"} value={pw} onChange={(e) => setPw(e.target.value)} />
+                <input className="input" type="email" required aria-label="Email" placeholder="Email" autoComplete="email" value={email} onChange={(e) => setEmail(e.target.value)} />
+                <input className="input" type="password" required minLength={8} aria-label="Password" placeholder="Password (8+ characters)" autoComplete={mode === "in" ? "current-password" : "new-password"} value={pw} onChange={(e) => setPw(e.target.value)} />
                 <button className="btn btn-primary btn-block" disabled={busy}>{busy ? "…" : mode === "in" ? "Sign in" : "Create account"}</button>
               </form>
               <p className="hint">On sign-in, what is saved in this browser is merged with your cloud copy. Nothing is deleted. The exception: if this browser holds a different account’s data, your own cloud copy replaces it.</p>
