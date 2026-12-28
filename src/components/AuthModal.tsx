@@ -1,6 +1,6 @@
 import { useEffect, useState } from "react";
 import { useUI } from "../ui";
-import { getStatus, signInEmail, signInGoogle, signOut, signUpEmail, subscribe, type AuthStatus } from "../lib/sync";
+import { getStatus, signInEmail, signInGoogle, signOut, signOutAndClear, signUpEmail, subscribe, type AuthStatus } from "../lib/sync";
 import { Modal } from "./common";
 
 export function useAuth(): AuthStatus {
@@ -43,7 +43,8 @@ export function AuthModal() {
           <p>Signed in as <strong>{auth.user.email}</strong>.</p>
           <p className="muted">{auth.sync === "synced" ? "Your schedule, college, majors, minors and completed requirements are synced to the cloud." : auth.sync === "syncing" ? "Syncing…" : auth.sync === "error" ? `Sync problem: ${auth.message}` : ""}</p>
           <button className="btn" onClick={async () => { await signOut(); setOpen(false); }}>Sign out</button>
-          <p className="hint">Signing out keeps a copy in this browser.</p>
+          <button className="btn btn-quiet" onClick={async () => { if (confirm("Sign out and remove your schedule, notes and requirements from this browser? The synced cloud copy stays in your account.")) { await signOutAndClear(); setOpen(false); } }}>Sign out and clear this browser</button>
+          <p className="hint">Plain sign out keeps a copy in this browser. On a shared computer, clear it.</p>
         </div>
       ) : (
         <div className="auth">
@@ -64,7 +65,7 @@ export function AuthModal() {
                 <input className="input" type="password" required minLength={8} placeholder="Password (8+ characters)" autoComplete={mode === "in" ? "current-password" : "new-password"} value={pw} onChange={(e) => setPw(e.target.value)} />
                 <button className="btn btn-primary btn-block" disabled={busy}>{busy ? "…" : mode === "in" ? "Sign in" : "Create account"}</button>
               </form>
-              <p className="hint">On sign-in, what is saved in this browser is merged with your cloud copy. Nothing is deleted.</p>
+              <p className="hint">On sign-in, what is saved in this browser is merged with your cloud copy. Nothing is deleted. The exception: if this browser holds a different account’s data, your own cloud copy replaces it.</p>
             </>
           )}
           {err && <p className="hint warn" role="alert">{err}</p>}

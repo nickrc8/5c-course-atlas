@@ -1,6 +1,14 @@
 import type { Session, SupabaseClient, User } from "@supabase/supabase-js";
 import { loadConfig } from "./hyperschedule";
 import { emptyUserData, hasUserData, mergeUserData, pickUserData, useStore, type UserData } from "../store";
+import { cleanUserData } from "./sanitize";
+
+/** Which account the data in this browser last synced with. */
+const OWNER_KEY = "atlas-owner";
+const getOwner = () => { try { return localStorage.getItem(OWNER_KEY); } catch { return null; } };
+const setOwner = (id: string | null) => {
+  try { if (id) localStorage.setItem(OWNER_KEY, id); else localStorage.removeItem(OWNER_KEY); } catch { /* storage blocked */ }
+};
 
 /**
  * Optional cloud sync. The app is fully usable without it. When a Supabase project is
@@ -42,12 +50,17 @@ async function pull(user: User) {
   const { data, error } = await client.from("user_state").select("state").eq("user_id", user.id).maybeSingle();
   if (error) throw error;
   const local = pickUserData(useStore.getState());
-  const cloud: UserData | null = data?.state ? { ...emptyUserData(), ...(data.state as UserData) } : null;
+  const cloud: UserData | null = data?.state ? cleanUserData(data.state) : null;
+  // Someone else's data is on screen (shared computer): never merge it into this account.
+  const owner = getOwner();
+  const foreign = !!owner && owner !== user.id;
   let next = local;
-  if (cloud) next = hasUserData(local) ? mergeUserData(local, cloud) : cloud;
+  if (foreign) next = cloud ?? emptyUserData();
+  else if (cloud) next = hasUserData(local) ? mergeUserData(local, cloud) : cloud;
   applying = true;
   useStore.getState().replaceUserData(next);
   applying = false;
+  setOwner(user.id);
   await push(user);
 }
 
@@ -64,7 +77,8 @@ function schedulePush() {
   if (!status.user) return;
   clearTimeout(pushTimer);
   pushTimer = setTimeout(async () => {
-    try { emit({ sync: "syncing" }); await push(status.user!); }
+    if (!status.user) return;
+    try { emit({ sync: "syncing" }); await push(status.user); }
     catch (e) { emit({ sync: "error", message: (e as Error).message }); }
   }, 1800);
 }
@@ -78,6 +92,7 @@ export async function initAuth() {
   emit({ configured: true, sync: "signed-out" });
 
   const onSession = async (session: Session | null) => {
+    clearTimeout(pushTimer); // a pending save belongs to the previous account
     if (!session?.user) { emit({ user: null, sync: "signed-out", message: "" }); return; }
     emit({ user: session.user });
     try { await pull(session.user); }
@@ -117,6 +132,13 @@ export async function signInGoogle() {
 export async function signOut() {
   const c = await getClient();
   await c?.auth.signOut();
+}
+/** For shared computers: sign out and remove the schedule, notes and requirements from this browser. */
+export async function signOutAndClear() {
+  clearTimeout(pushTimer);
+  await signOut();
+  useStore.getState().replaceUserData(emptyUserData());
+  setOwner(null);
 }
 
 /** For the Atlas Edge Function: the user's token if signed in, else the anon key. */
