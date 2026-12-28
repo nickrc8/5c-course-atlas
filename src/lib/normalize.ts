@@ -78,7 +78,8 @@ export function hasPrereqLanguage(description: string): boolean {
 }
 
 export function normalizeSection(s: RawSection): Course | null {
-  const code = s.course.code;
+  const code = s?.course?.code;
+  if (!code || !s.identifier) return null;
   const campus = s.course.primaryAssociation as Campus;
   // Only the five Claremont Colleges. Anything else would be an unknown affiliation.
   if (!CAMPUSES.includes(campus)) return null;
@@ -90,8 +91,8 @@ export function normalizeSection(s: RawSection): Course | null {
   const courseKey = `${code.department}-${numPad}${code.suffix}-${code.affiliation}`;
   const sectionId = `${id.term}${id.year}:${id.department}-${String(id.courseNumber).padStart(3, "0")}${id.suffix}-${id.affiliation}-${String(id.sectionNumber).padStart(2, "0")}${half ? "-" + half : ""}`;
 
-  const meetings: Meeting[] = s.schedules.map((m) => ({
-    days: m.days,
+  const meetings: Meeting[] = (s.schedules || []).map((m) => ({
+    days: m.days || [],
     start: Math.round(m.startTime / 60),
     end: Math.round(m.endTime / 60),
     loc: (m.locations || []).filter(Boolean).join(", "),
@@ -100,7 +101,7 @@ export function normalizeSection(s: RawSection): Course | null {
   const weeklyMin = timed.reduce((t, m) => t + (m.end - m.start) * m.days.length, 0);
   const dayCount = new Set(timed.flatMap((m) => m.days)).size;
 
-  const instructors = s.instructors.map((i) => i.name).filter(Boolean);
+  const instructors = (s.instructors || []).map((i) => i?.name).filter(Boolean);
   const description = s.course.description || "";
   const title = s.course.title || "";
   const credits = s.credits;
@@ -113,7 +114,7 @@ export function normalizeSection(s: RawSection): Course | null {
   const searchText = [
     codeStr, compact, `${code.department} ${num}${code.suffix}`, `${code.department}${num}${code.suffix}`,
     `${compact} ${code.affiliation}-${String(id.sectionNumber).padStart(2, "0")}`,
-    title, instructors.join(" "), description, s.courseAreas.join(" "), campus,
+    title, instructors.join(" "), description, (s.courseAreas || []).join(" "), campus,
   ].join(" ").toLowerCase();
 
   return {
@@ -136,7 +137,7 @@ export function normalizeSection(s: RawSection): Course | null {
     openSeats,
     isOpen,
     instructors,
-    areas: s.courseAreas,
+    areas: s.courseAreas || [],
     meetings,
     hasTimes: timed.length > 0,
     startDate: dateNum(s.startDate),
@@ -156,7 +157,8 @@ export function normalizeAll(raw: RawSection[]): Course[] {
   const out: Course[] = [];
   const seen = new Set<string>();
   for (const r of raw) {
-    const c = normalizeSection(r);
+    let c: Course | null = null;
+    try { c = normalizeSection(r); } catch { /* one malformed record must not take down the term */ }
     if (!c || seen.has(c.id)) continue;
     seen.add(c.id);
     out.push(c);

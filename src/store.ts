@@ -3,6 +3,7 @@ import { createJSONStorage, persist } from "zustand/middleware";
 import type { Block, Campus, Filters } from "./types";
 import { defaultFilters } from "./types";
 import type { CompletedCourse, CustomReq } from "./lib/requirements";
+import { cleanFilters, cleanUserData } from "./lib/sanitize";
 
 export interface Program { name: string; depts: string[] }
 export interface SchedEntry { id: string; active: boolean; label: string }
@@ -140,7 +141,14 @@ export const useStore = create<Store>()(
       // tolerate older or hand-edited saved state
       merge: (persisted, current) => {
         const p = (persisted || {}) as Partial<Store>;
-        return { ...current, ...p, filters: { ...defaultFilters, ...(p.filters || {}) } };
+        return {
+          ...current,
+          ...cleanUserData(p),
+          theme: p.theme === "light" || p.theme === "dark" ? p.theme : "system",
+          termKey: typeof p.termKey === "string" ? p.termKey : null,
+          filters: cleanFilters(p.filters),
+          easyMaxWeekly: Number.isFinite(p.easyMaxWeekly) ? p.easyMaxWeekly! : current.easyMaxWeekly,
+        };
       },
     },
   ),

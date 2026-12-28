@@ -5,7 +5,7 @@ const ICS_DAY: Record<string, string> = { M: "MO", T: "TU", W: "WE", R: "TH", F:
 const JS_DAY: Record<string, number> = { U: 0, M: 1, T: 2, W: 3, R: 4, F: 5, S: 6 };
 
 function esc(s: string): string {
-  return s.replace(/\\/g, "\\\\").replace(/;/g, "\\;").replace(/,/g, "\\,").replace(/\r?\n/g, "\\n");
+  return s.replace(/\\/g, "\\\\").replace(/;/g, "\\;").replace(/,/g, "\\,").replace(/\r\n|\r|\n/g, "\\n");
 }
 /** RFC 5545 line folding at 75 octets (approximated by characters). */
 function fold(line: string): string {
