@@ -12,7 +12,7 @@ export function CourseRow({ c, extra, reasons }: { c: Course; extra?: ReactNode;
   return (
     <article className="row" data-open={open}>
       <div className="row-main" onClick={() => setOpen(!open)} role="button" tabIndex={0}
-        onKeyDown={(e) => { if (e.key === "Enter" || e.key === " ") { e.preventDefault(); setOpen(!open); } }}
+        onKeyDown={(e) => { if (e.target !== e.currentTarget) return; /* a professor name inside the row */ if (e.key === "Enter" || e.key === " ") { e.preventDefault(); setOpen(!open); } }}
         aria-expanded={open}>
         <div className="row-head">
           <CampusBadge campus={c.campus} />
