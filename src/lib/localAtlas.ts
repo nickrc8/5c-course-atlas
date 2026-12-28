@@ -221,7 +221,7 @@ function answerOne(question: string, courses: Course[], areas: AreaInfo[], ctx: 
   if (profNames.length) notes.push(`taught by ${profNames.join(" or ")}`);
 
   // ---------- intro / upper division ----------
-  const avoidIntro = /(?:avoid|exclude|no|skip|without|not)\s+(?:the\s+)?intro(?:ductory)?(?:\s+level)?\s*([a-z\s,/&]*?)(?:\.|\?|$|\bclasses\b|\bcourses\b)/.exec(q);
+  const avoidIntro = /(?:avoid|exclude|no|skip|without|not)\s+(?:(?:the|a|an)\s+)?intro(?:ductory)?(?:\s+level)?\s*([a-z\s,/&]*?)(?:\.|\?|$|\bclasses\b|\bcourses\b)/.exec(q);
   const upper = /\b(?:upper[- ]division|advanced|upper[- ]level)\b/.test(q);
   if (avoidIntro) {
     const d = deptsIn(avoidIntro[1], areas, idx);
@@ -232,11 +232,40 @@ function answerOne(question: string, courses: Course[], areas: AreaInfo[], ctx: 
   if (upper) { preds.push((c) => !c.intro); notes.push("upper-division (number 100+, not intro-titled)"); useWords("advanced"); }
   else if (!avoidIntro && /\bintro(?:ductory)?\b|\bbeginners?\b/.test(q)) { preds.push((c) => c.intro); notes.push("intro-level"); used.add("beginner"); used.add("beginners"); }
 
+  // ---------- things to leave out: "no Friday", "nothing before 11", "no mornings" ----------
+  // Handled first and removed, so the rules below don't read them as something wanted.
+  let wanted = q;
+  const NO = String.raw`\b(?:no|not|nothing|never|without|avoid(?:ing)?|skip|except|don'?t|doesn'?t)\s+(?:(?:want|any|a|the|class(?:es)?|courses?|on|in|that|start(?:s|ing)?|meet(?:s|ing)?|early)\s+){0,4}`;
+  const DAY = String.raw`(?:mon|tues?|wed(?:nes)?|thu(?:rs?)?|fri)(?:days?)?\b`;
+  const take = (re: RegExp, use: (m: RegExpExecArray) => void) => {
+    for (const m of [...wanted.matchAll(re)]) { use(m as RegExpExecArray); useWords(m[0]); wanted = wanted.replace(m[0], " "); }
+  };
+  const offDays = new Set<string>();
+  const addDays = (text: string) => {
+    for (const d of text.match(new RegExp(DAY, "g")) || []) offDays.add(d.startsWith("th") ? "R" : d.startsWith("tu") ? "T" : d[0].toUpperCase());
+  };
+  take(new RegExp(`${NO}(${DAY}(?:\\s*(?:,|/|and|or)\\s*${DAY})*)`, "g"), (m) => addDays(m[1]));
+  take(new RegExp(`(${DAY})[- ](?:off|free)\\b`, "g"), (m) => addDays(m[1]));
+  if (offDays.size) {
+    preds.push((c) => c.hasTimes && c.meetings.every((m) => m.days.every((x) => !offDays.has(x))));
+    notes.push(`no ${[...offDays].join("")} meetings`);
+  }
+  const startsFrom = (t: number) => { preds.push((c) => c.hasTimes && c.meetings.every((m) => m.days.length === 0 || m.start >= t)); notes.push(`starts at or after ${fmtTime(t)}`); };
+  const endsBy = (t: number) => { preds.push((c) => c.hasTimes && c.meetings.every((m) => m.days.length === 0 || m.end <= t)); notes.push(`ends by ${fmtTime(t)}`); };
+  const CLOCK = String.raw`((?:\d{1,2})(?::\d{2})?\s*(?:am|pm|a\.m\.|p\.m\.)?|noon)`;
+  // also "no history classes before 11", but not "no prereq classes after 11", where the "no" is about prereqs
+  const NO_CLASSES = String.raw`\b(?:no|not any)\s+(?:(?!prereq|intro|clash|conflict)[a-z]+\s+){0,2}(?:class(?:es)?|courses?)\s+(?:(?:that|start(?:s|ing)?|meet(?:s|ing)?)\s+){0,2}`;
+  take(new RegExp(`(?:${NO}|${NO_CLASSES})(before|after)\\s+${CLOCK}`, "g"), (m) => { const t = parseClock(m[2]); if (t !== null) (m[1] === "before" ? startsFrom : endsBy)(t); });
+  take(new RegExp(`${NO}(morning|afternoon|evening|night)s?\\b`, "g"), (m) => {
+    if (m[1] === "morning") startsFrom(/\bearly\b/.test(m[0]) ? 10 * 60 : 12 * 60);
+    else endsBy(m[1] === "afternoon" ? 12 * 60 + 15 : 17 * 60);
+  });
+
   // ---------- days ----------
   let days: string[] | null = null;
-  for (const p of DAY_PATTERNS) if (p.re.test(q)) { days = p.days; break; }
+  for (const p of DAY_PATTERNS) if (p.re.test(wanted)) { days = p.days; break; }
   if (!days) {
-    const found = SINGLE_DAYS.filter(([re]) => re.test(q)).map(([, d]) => d);
+    const found = SINGLE_DAYS.filter(([re]) => re.test(wanted)).map(([, d]) => d);
     if (found.length) days = found;
   }
   if (days) {
@@ -246,15 +275,30 @@ function answerOne(question: string, courses: Course[], areas: AreaInfo[], ctx: 
   }
 
   // ---------- times ----------
-  const after = /\bafter\s+((?:\d{1,2})(?::\d{2})?\s*(?:am|pm|a\.m\.|p\.m\.)?|noon)/.exec(q);
-  const before = /\b(?:before|by)\s+((?:\d{1,2})(?::\d{2})?\s*(?:am|pm|a\.m\.|p\.m\.)?|noon)/.exec(q);
-  if (after) { const t = parseClock(after[1]); if (t !== null) { preds.push((c) => c.hasTimes && c.meetings.every((m) => m.days.length === 0 || m.start >= t)); notes.push(`starts at or after ${fmtTime(t)}`); } }
-  if (before) { const t = parseClock(before[1]); if (t !== null) { preds.push((c) => c.hasTimes && c.meetings.every((m) => m.days.length === 0 || m.end <= t)); notes.push(`ends by ${fmtTime(t)}`); } }
-  const at = !after && !before ? /\bat\s+(\d{1,2}(?::\d{2})?\s*(?:am|pm|a\.m\.|p\.m\.)|\d{1,2}:\d{2})/.exec(q) : null;
+  const after = /\bafter\s+((?:\d{1,2})(?::\d{2})?\s*(?:am|pm|a\.m\.|p\.m\.)?|noon)/.exec(wanted);
+  const before = /\b(?:before|by)\s+((?:\d{1,2})(?::\d{2})?\s*(?:am|pm|a\.m\.|p\.m\.)?|noon)/.exec(wanted);
+  if (after) { const t = parseClock(after[1]); if (t !== null) startsFrom(t); }
+  if (before) { const t = parseClock(before[1]); if (t !== null) endsBy(t); }
+  take(new RegExp(`${NO}early\\b(?:\\s+(?:class(?:es)?|courses?|ones?))?`, "g"), () => startsFrom(10 * 60));
+  take(new RegExp(`\\bbetween\\s+${CLOCK}\\s*(?:and|to|-)\\s*${CLOCK}`, "g"), (m) => {
+    const from = parseClock(m[1]), to = parseClock(m[2]);
+    if (from !== null && to !== null && from < to) { startsFrom(from); endsBy(to); }
+  });
+  take(/\b(?:isn'?t|aren'?t|not)\s+(?:closed|full)\b/g, () => { preds.push((c) => c.isOpen); notes.push("open seats"); });
+  take(/\bhalf[- ](?:credit|course)s?\b/g, () => { preds.push((c) => c.courseCredit === 0.5); notes.push("half-credit"); });
+  const SCHOOL = String.raw`(?:pomona|pitzer|scripps|harvey mudd|mudd|hmc|cmc|claremont mckenna)\b`;
+  const offCampus = new Set<Campus>();
+  take(new RegExp(`\\b(?:not|no|except|outside(?: of)?|excluding|without|avoid|skip)\\s+(?:(?:at|from|on|in|any)\\s+){0,2}(${SCHOOL}(?:\\s*(?:,|/|and|or|nor)\\s*${SCHOOL})*)`, "g"), (m) => {
+    for (const n of m[1].match(new RegExp(SCHOOL, "g")) || [])
+      offCampus.add(n === "pomona" ? "PO" : n === "pitzer" ? "PZ" : n === "scripps" ? "SC" : n === "cmc" || n === "claremont mckenna" ? "CM" : "HM");
+  });
+  if (offCampus.size) { preds.push((c) => !offCampus.has(c.campus)); notes.push(`not at ${[...offCampus].join("/")}`); }
+
+  const at = !after && !before ? /\bat\s+(\d{1,2}(?::\d{2})?\s*(?:am|pm|a\.m\.|p\.m\.)|\d{1,2}:\d{2})/.exec(wanted) : null;
   if (at) { const t = parseClock(at[1]); if (t !== null) { preds.push((c) => c.hasTimes && c.meetings.some((m) => m.days.length > 0 && Math.abs(m.start - t) <= 15)); notes.push(`starts around ${fmtTime(t)}`); } }
-  if (/\bmornings?\b/.test(q) && !after && !before) { preds.push((c) => c.hasTimes && c.meetings.every((m) => m.end <= 12 * 60 + 15)); notes.push("morning"); }
-  if (/\bafternoons?\b/.test(q) && !after && !before) { preds.push((c) => c.hasTimes && c.meetings.every((m) => m.start >= 12 * 60)); notes.push("afternoon"); }
-  if (/\bevenings?\b|\bat night\b|\bnight classes\b/.test(q)) { preds.push((c) => c.hasTimes && c.meetings.every((m) => m.start >= 17 * 60)); notes.push("evening"); used.add("night"); }
+  if (/\bmornings?\b/.test(wanted) && !after && !before) { preds.push((c) => c.hasTimes && c.meetings.every((m) => m.end <= 12 * 60 + 15)); notes.push("morning"); }
+  if (/\bafternoons?\b/.test(wanted) && !after && !before) { preds.push((c) => c.hasTimes && c.meetings.every((m) => m.start >= 12 * 60)); notes.push("afternoon"); }
+  if (/\bevenings?\b|\bat night\b|\bnight classes\b/.test(wanted)) { preds.push((c) => c.hasTimes && c.meetings.every((m) => m.start >= 17 * 60)); notes.push("evening"); used.add("night"); }
 
   // ---------- seats / prereqs / clashes ----------
   const lookupQuestion = /\bwho\b|\bwhen\b|\bwhere\b|\bwhat time\b|\bhow many\b|\bcredits?\b|\bis (?:it|that|there|.{1,30}) (?:still )?open\b|\btell me about\b|\bmeets?\b|\bteach/.test(q);
@@ -272,11 +316,11 @@ function answerOne(question: string, courses: Course[], areas: AreaInfo[], ctx: 
 
   // ---------- campus ----------
   const campuses: Campus[] = [];
-  if (/\bpomona\b/.test(q)) campuses.push("PO");
-  if (/\bpitzer\b/.test(q)) campuses.push("PZ");
-  if (/\bscripps\b/.test(q)) campuses.push("SC");
-  if (/\bmudd\b|\bhmc\b|\bharvey\b/.test(q)) campuses.push("HM");
-  if (/\bcmc\b|claremont mckenna/.test(q)) campuses.push("CM");
+  if (/\bpomona\b/.test(wanted)) campuses.push("PO");
+  if (/\bpitzer\b/.test(wanted)) campuses.push("PZ");
+  if (/\bscripps\b/.test(wanted)) campuses.push("SC");
+  if (/\bmudd\b|\bhmc\b|\bharvey\b/.test(wanted)) campuses.push("HM");
+  if (/\bcmc\b|claremont mckenna/.test(wanted)) campuses.push("CM");
   ["pomona", "pitzer", "scripps", "mudd", "hmc", "harvey", "cmc", "claremont", "mckenna", "5c", "5cs"].forEach((w) => used.add(w));
   if (campuses.length) { preds.push((c) => campuses.includes(c.campus)); notes.push(`at ${campuses.join("/")}`); }
 
@@ -520,7 +564,7 @@ function titlesIn(text: string, courses: Course[]): Course[] {
 }
 
 const CONFLICT_PHRASE = /(?:\b(?:that|which|it|they)\s+)?\b(?:do(?:es)?n'?t|does not|do not|can'?t|cant|cannot|won'?t|wont|shouldn'?t|not|no|without)\s+(?:\w+\s+)?(?:clash|conflict|overlap)\w*(?:\s+with)?(?:\s+(?:any of\s+)?(?:these|those|my|the))?(?:\s+(?:times?|classes|courses|schedule))?/g;
-const NEG_LEVEL_DEPT = /\b(?:no|not|avoid|exclude|except|without|skip|nothing)\s+(?:any\s+)?(?:(upper[- ]?(?:level|division)|advanced)|(intro(?:ductory)?|lower[- ]?(?:level|division)))?\s*(?:level\s+)?([a-z/&' ]{2,40}?)(?=\s*(?:classes|courses|class|course)?\s*(?:[,.;()]|$))/g;
+const NEG_LEVEL_DEPT = /\b(?:no|not|avoid|exclude|except|without|skip|nothing)\s+(?:(?:any|an?|the)\s+)?(?:(upper[- ]?(?:level|division)|advanced)|(intro(?:ductory)?|lower[- ]?(?:level|division)))?\s*(?:level\s+)?([a-z/&' ]{2,40}?)(?=\s*(?:classes|courses|class|course)?\s*(?:[,.;()]|$))/g;
 const NEG_PREREQ_TOPIC = /\(?[^,.;()]{0,12}\b(?:can'?t|cant|cannot|no|not|without|shouldn'?t)\b[^,.;()]{0,30}?\b([a-z]{4,})\s+prereqs?\b[^,.;()]{0,10}\)?/g;
 
 /** Does this section's prerequisite sentence point at a topic ("literature"), directly or through a course it names? */

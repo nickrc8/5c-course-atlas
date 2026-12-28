@@ -29,6 +29,7 @@ vi.mock("@supabase/supabase-js", () => ({
 import { cleanFilters, cleanUserData } from "./sanitize";
 import { normalizeAll } from "./normalize";
 import { buildIcs } from "./ics";
+import { answerLocally, type AtlasContext } from "./localAtlas";
 
 describe("damaged input", () => {
   it("turns malformed saved data into safe defaults and keeps the good parts", () => {
@@ -100,4 +101,22 @@ describe("accounts on a shared computer", () => {
     expect(useStore.getState().interests).toEqual(["law"]);
     expect(cloud.signOutScope).toBe("");
   });
+});
+
+describe("Ask Atlas reads 'no' correctly", () => {
+  const section = (n: number, days: string[], start: number) => ({
+    courseAreas: [], credits: 1, permCount: 0, seatsTotal: 10, seatsFilled: 0, status: "O", startDate: 20270119, endDate: 20270507,
+    instructors: [{ name: "A Person" }], course: { primaryAssociation: "PZ", code: { department: "HIST", courseNumber: n, suffix: "", affiliation: "PZ" }, title: `History ${n}`, description: "d" },
+    schedules: [{ days, startTime: start, endTime: start + 3000, locations: [] }], identifier: { sectionNumber: 1, year: 2027, term: "SP", department: "HIST", courseNumber: n, suffix: "", affiliation: "PZ" },
+  });
+  const courses = normalizeAll([section(1, ["F"], 9 * 3600), section(2, ["M"], 13 * 3600)] as never);
+  const ctx: AtlasContext = { college: null, majors: [], minors: [], unmetTitles: [], unmetAreas: [], scheduleIds: [], blocks: [], termKey: "SP2027" };
+  const codes = (q: string) => answerLocally(q, courses, [], ctx).ids.map((id) => courses.find((c) => c.id === id)!.num);
+
+  it.each(["history classes with no friday", "history, friday off", "history classes not on Fridays", "history, nothing before 11", "no history classes before 11", "history and no mornings"])(
+    "%s", (q) => { expect(codes(q)).toEqual([2]); });
+  it("does not flip a time because of a nearby 'no'", () => { expect(codes("history classes with no prereqs after 11")).toEqual([2]); });
+  it.each(["history not at pitzer", "history classes outside pitzer"])("%s", (q) => { expect(codes(q)).toEqual([]); });
+  it.each(["history not at pomona", "history, i don't want early classes", "history between 1 and 3pm"])("%s", (q) => { expect(codes(q)).toContain(2); });
+  it("still reads a plain request as wanted", () => { expect(codes("history on friday")).toEqual([1]); });
 });
